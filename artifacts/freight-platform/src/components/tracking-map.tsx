@@ -19,7 +19,19 @@ type PhotonFeature = {
 const placeColors = ['#c76e4c', '#168b78', '#213a50'];
 
 async function geocode(place: string, signal: AbortSignal): Promise<GeocodedPlace | null> {
-  const response = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(place)}&limit=1`, { signal });
+  const geo = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(place)}&count=1&language=en`, { signal });
+  if (!geo.ok) return null;
+  const raw = await geo.json();
+  const hit = raw && raw.results && raw.results[0];
+  const response = {
+    ok: true,
+    json: async () => ({
+      features: hit ? [{
+        geometry: { type: 'Point', coordinates: [hit.longitude, hit.latitude] },
+        properties: { name: hit.name, city: hit.name, state: hit.admin1, country: hit.country, countrycode: hit.country_code }
+      }] : []
+    })
+  };
   if (!response.ok) return null;
   const data = await response.json() as { features?: PhotonFeature[] };
   const feature = data.features?.[0];
@@ -104,6 +116,6 @@ export function TrackingMap({ origin, currentLocation, destination }: {
         </div>;
       })}</div>
     </> : <div className="map-unavailable">{loading ? 'Preparing the location map...' : 'Map coordinates are unavailable for these location names.'}</div>}
-    <p className="map-attribution">Location results by <a href="https://photon.komoot.io/" target="_blank" rel="noreferrer">Photon</a> · Map tiles © OpenStreetMap contributors</p>
+    <p className="map-attribution">Location results by <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a> &middot; Map tiles &copy; OpenStreetMap contributors</p>
   </section>;
 }

@@ -373,6 +373,8 @@ export const UserRole = {
   admin: 'admin',
   staff: 'staff',
   customer: 'customer',
+  student: 'student',
+  tutor: 'tutor',
 } as const;
 
 export type UserStatus = typeof UserStatus[keyof typeof UserStatus];
@@ -429,6 +431,8 @@ export const RoleUpdateRole = {
   admin: 'admin',
   staff: 'staff',
   customer: 'customer',
+  student: 'student',
+  tutor: 'tutor',
 } as const;
 
 export interface RoleUpdate {

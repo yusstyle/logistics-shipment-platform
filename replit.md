@@ -11,6 +11,14 @@ _Replace the heading above with the project's name, and this line with one sente
 - `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
 - Required env: `DATABASE_URL` — Postgres connection string
 
+## Tutoring setup
+
+- Apply the new database schema with `pnpm --filter @workspace/db run push`.
+- Configure `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`. Point a Stripe webhook at `/api/webhooks/stripe` and enable `checkout.session.completed`, `checkout.session.expired`, and `checkout.session.async_payment_failed`.
+- Configure `RESEND_API_KEY`, `BOOKING_EMAIL_FROM` with a verified sender, and `PUBLIC_APP_URL` with the public app origin.
+- New accounts are students. A super admin assigns tutor access from the Users & roles page; tutors then set a profile, price, and available class times.
+- A booking remains unconfirmed until the signed Stripe webhook verifies payment. Confirmation emails are sent to both student and tutor after payment.
+
 ## Stack
 
 - pnpm workspaces, Node.js 24, TypeScript 5.9

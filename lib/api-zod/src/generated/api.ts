@@ -201,7 +201,7 @@ export const GetCurrentUserResponse = zod.object({
   "clerkUserId": zod.string(),
   "name": zod.string(),
   "email": zod.string().email(),
-  "role": zod.enum(['super_admin', 'admin', 'staff', 'customer']),
+  "role": zod.enum(['super_admin', 'admin', 'staff', 'customer', 'student', 'tutor']),
   "status": zod.enum(['active', 'disabled']),
   "phone": zod.string().nullish(),
   "address": zod.string().nullish(),
@@ -236,7 +236,7 @@ export const UpdateCurrentUserResponse = zod.object({
   "clerkUserId": zod.string(),
   "name": zod.string(),
   "email": zod.string().email(),
-  "role": zod.enum(['super_admin', 'admin', 'staff', 'customer']),
+  "role": zod.enum(['super_admin', 'admin', 'staff', 'customer', 'student', 'tutor']),
   "status": zod.enum(['active', 'disabled']),
   "phone": zod.string().nullish(),
   "address": zod.string().nullish(),
@@ -701,7 +701,7 @@ export const GetAdminCustomersResponseItem = zod.object({
   "clerkUserId": zod.string(),
   "name": zod.string(),
   "email": zod.string().email(),
-  "role": zod.enum(['super_admin', 'admin', 'staff', 'customer']),
+  "role": zod.enum(['super_admin', 'admin', 'staff', 'customer', 'student', 'tutor']),
   "status": zod.enum(['active', 'disabled']),
   "phone": zod.string().nullish(),
   "address": zod.string().nullish(),
@@ -758,7 +758,7 @@ export const GetAdminUsersResponseItem = zod.object({
   "clerkUserId": zod.string(),
   "name": zod.string(),
   "email": zod.string().email(),
-  "role": zod.enum(['super_admin', 'admin', 'staff', 'customer']),
+  "role": zod.enum(['super_admin', 'admin', 'staff', 'customer', 'student', 'tutor']),
   "status": zod.enum(['active', 'disabled']),
   "phone": zod.string().nullish(),
   "address": zod.string().nullish(),
@@ -776,7 +776,7 @@ export const UpdateUserRoleParams = zod.object({
 })
 
 export const UpdateUserRoleBody = zod.object({
-  "role": zod.enum(['admin', 'staff', 'customer'])
+  "role": zod.enum(['admin', 'staff', 'customer', 'student', 'tutor'])
 })
 
 export const UpdateUserRoleResponse = zod.object({
@@ -784,7 +784,7 @@ export const UpdateUserRoleResponse = zod.object({
   "clerkUserId": zod.string(),
   "name": zod.string(),
   "email": zod.string().email(),
-  "role": zod.enum(['super_admin', 'admin', 'staff', 'customer']),
+  "role": zod.enum(['super_admin', 'admin', 'staff', 'customer', 'student', 'tutor']),
   "status": zod.enum(['active', 'disabled']),
   "phone": zod.string().nullish(),
   "address": zod.string().nullish(),

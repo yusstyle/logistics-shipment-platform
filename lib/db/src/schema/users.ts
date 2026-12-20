@@ -12,6 +12,8 @@ export const userRoleEnum = pgEnum("user_role", [
   "admin",
   "staff",
   "customer",
+  "student",
+  "tutor",
 ]);
 export const userStatusEnum = pgEnum("user_status", ["active", "disabled"]);
 

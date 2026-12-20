@@ -699,7 +699,7 @@ components:
         clerkUserId: { type: string }
         name: { type: string }
         email: { type: string, format: email }
-        role: { type: string, enum: [super_admin, admin, staff, customer] }
+        role: { type: string, enum: [super_admin, admin, staff, customer, student, tutor] }
         status: { type: string, enum: [active, disabled] }
         phone: { type: ["string", "null"] }
         address: { type: ["string", "null"] }
@@ -716,7 +716,7 @@ components:
       type: object
       required: [role]
       properties:
-        role: { type: string, enum: [admin, staff, customer] }
+        role: { type: string, enum: [admin, staff, customer, student, tutor] }
     Notification:
       type: object
       required: [id, type, title, message, createdAt]

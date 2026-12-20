@@ -67,7 +67,7 @@ async function synchronizeUser(clerkUserId: string): Promise<User> {
       .insert(usersTable)
       .values({
         ...values,
-        role: promoteToSuperAdmin ? "super_admin" : "customer",
+        role: promoteToSuperAdmin ? "super_admin" : "student",
       })
       .returning();
     return created;
@@ -115,7 +115,7 @@ export function requireRoles(...roles: string[]) {
       res.status(401).json({ error: "Sign in to continue." });
       return;
     }
-    if (!adminRoles.has(user.role) || !roles.includes(user.role)) {
+    if (!roles.includes(user.role)) {
       res.status(403).json({ error: "You do not have permission to do that." });
       return;
     }

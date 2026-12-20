@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
-import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ClerkProvider, SignIn, SignUp, useAuth, useClerk, useUser } from '@clerk/react';
 import { publishableKeyFromHost } from '@clerk/react/internal';
 import { shadcn } from '@clerk/themes';
@@ -27,6 +27,7 @@ import {
 import type {
   Contact, Quote, Shipment, SiteSettingsUpdate, TrackingEventInput,
 } from '@workspace/api-client-react';
+import { customFetch } from '@workspace/api-client-react';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { Toaster } from '@/components/ui/toaster';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -381,21 +382,33 @@ function HomeRedirect() {
 function DashboardFrame({ children, admin = false }: { children: ReactNode; admin?: boolean }) {
   const [location] = useLocation();
   const { user } = useUser();
+  const me = useGetCurrentUser();
+  const isTutor = me.data?.role === 'tutor';
   const nav = admin ? adminNav : [
-    { label: 'Overview', href: '/dashboard', icon: LayoutDashboard },
-    { label: 'Shipments', href: '/dashboard?tab=shipments', icon: Truck },
-    { label: 'Quote requests', href: '/dashboard?tab=quotes', icon: FileText },
-    { label: 'Notifications', href: '/dashboard?tab=notifications', icon: Activity },
-    { label: 'Profile', href: '/dashboard?tab=profile', icon: Users },
+    ...(isTutor ? [
+      { label: 'Classes', href: '/dashboard?tab=bookings', icon: LayoutDashboard },
+      { label: 'Availability', href: '/dashboard?tab=availability', icon: Activity },
+      { label: 'Tutor profile', href: '/dashboard?tab=profile', icon: Users },
+    ] : ['student', 'customer'].includes(me.data?.role || '') ? [
+      { label: 'Find tutors', href: '/dashboard', icon: LayoutDashboard },
+      { label: 'My classes', href: '/dashboard?tab=bookings', icon: FileText },
+      { label: 'Profile', href: '/dashboard?tab=profile', icon: Users },
+    ] : [
+      { label: 'Overview', href: '/dashboard', icon: LayoutDashboard },
+      { label: 'Shipments', href: '/dashboard?tab=shipments', icon: Truck },
+      { label: 'Quote requests', href: '/dashboard?tab=quotes', icon: FileText },
+      { label: 'Notifications', href: '/dashboard?tab=notifications', icon: Activity },
+      { label: 'Profile', href: '/dashboard?tab=profile', icon: Users },
+    ]),
   ];
   return <div className="dashboard-shell">
-    <aside className="dash-side"><Link href="/dashboard"><Wordmark /></Link><div className="dash-label">{admin ? 'Operations workspace' : 'Customer workspace'}</div>
-      <nav className="dash-nav" aria-label={admin ? 'Operations navigation' : 'Customer navigation'}>{nav.map(item => {
+    <aside className="dash-side"><Link href="/dashboard"><Wordmark /></Link><div className="dash-label">{admin ? 'Operations workspace' : isTutor ? 'Tutor workspace' : ['student', 'customer'].includes(me.data?.role || '') ? 'Student workspace' : 'Workspace'}</div>
+      <nav className="dash-nav" aria-label={admin ? 'Operations navigation' : isTutor ? 'Tutor navigation' : 'Student navigation'}>{nav.map(item => {
         const I = item.icon;
         const active = location === item.href || (item.href === '/admin' && location === '/admin') || (item.href === '/dashboard' && location === '/dashboard' && !new URLSearchParams(window.location.search).get('tab'));
         return <Link href={item.href} className={active ? 'active' : ''} key={item.href} data-testid={`link-nav-${item.label.toLowerCase().replaceAll(' ', '-')}`}><I size={16} /><span>{item.label}</span></Link>;
       })}</nav>
-      <div className="dash-foot">{admin ? 'Operational records' : 'Shipment visibility'}<br />{user?.primaryEmailAddress?.emailAddress || 'Signed-in workspace'}</div>
+      <div className="dash-foot">{admin ? 'Operational records' : isTutor ? 'Teaching workspace' : ['student', 'customer'].includes(me.data?.role || '') ? 'Tutors and classes' : 'Signed-in workspace'}<br />{user?.primaryEmailAddress?.emailAddress || 'Signed-in workspace'}</div>
     </aside>
     <div className="dash-main"><header className="dash-top"><span className="dash-top-title">{admin ? 'Operations / Records' : 'Customer / Workspace'}</span><div className="dash-top-actions"><span>{user?.firstName || 'Account'}</span><LogoutButton /></div></header><main className="dash-body">{children}</main></div>
   </div>;
@@ -413,8 +426,72 @@ function DashboardEntry() {
   if (me.isLoading) return <main className="content"><LoadingBlock /></main>;
   if (me.isError || !me.data) return <div className="content"><ErrorNotice message="Your workspace access could not be confirmed." retry={() => me.refetch()} /></div>;
   if (['admin', 'staff', 'super_admin'].includes(me.data.role)) return <Redirect to="/admin" />;
-  return <CustomerDashboard />;
+  if (me.data.role === 'tutor') return <TutorDashboard />;
+  if (me.data.role === 'student' || me.data.role === 'customer') return <StudentDashboard />;
+  return <main className="content"><ErrorNotice message="This account does not have a supported workspace role. Contact an administrator." /></main>;
 }
+type TutorListing = { id: number; name: string; subjects: string; bio: string; priceCents: number; currency: string; availability: Array<{ id: number; startsAt: string; endsAt: string }> };
+type TutorProfileResponse = { profile: { subjects: string; bio: string; priceCents: number } | null; availability: Array<{ id: number; startsAt: string; endsAt: string; status: string }> };
+type TutoringBooking = { id: number; status: string; amountCents: number; currency: string; startsAt: string; endsAt: string; studentName: string; tutorName: string };
+
+function formatMoney(cents: number, currency: string) {
+  return new Intl.NumberFormat(undefined, { style: 'currency', currency: currency.toUpperCase() }).format(cents / 100);
+}
+
+function BookingTable({ items, isTutor, onComplete }: { items: TutoringBooking[]; isTutor: boolean; onComplete?: (id: number) => void }) {
+  return <div className="table-wrap"><table className="data-table"><thead><tr><th>Class time (UTC)</th><th>{isTutor ? 'Student' : 'Tutor'}</th><th>Payment</th><th>Status</th>{isTutor && <th>Action</th>}</tr></thead><tbody>{items.map(booking => <tr key={booking.id}><td>{new Date(booking.startsAt).toLocaleString()}<br />Until {new Date(booking.endsAt).toLocaleTimeString()}</td><td>{isTutor ? booking.studentName : booking.tutorName}</td><td>{formatMoney(booking.amountCents, booking.currency)}</td><td><StatusBadge status={booking.status.replaceAll('_', ' ')} /></td>{isTutor && <td>{booking.status === 'confirmed' && new Date(booking.endsAt) <= new Date() ? <button className="btn btn-primary" onClick={() => onComplete?.(booking.id)}>Conclude class</button> : booking.status === 'confirmed' ? 'Available after class ends' : '—'}</td>}</tr>)}</tbody></table></div>;
+}
+
+function StudentDashboard() {
+  const query = new URLSearchParams(window.location.search);
+  const tab = query.get('tab') || 'overview';
+  const tutors = useQuery({ queryKey: ['tutors'], queryFn: () => customFetch<TutorListing[]>('/tutors') });
+  const bookings = useQuery({ queryKey: ['tutoring-bookings'], queryFn: () => customFetch<TutoringBooking[]>('/bookings/mine') });
+  const checkout = useMutation({
+    mutationFn: (availabilityId: number) => customFetch<{ checkoutUrl: string }>('/bookings/checkout', { method: 'POST', body: JSON.stringify({ availabilityId }) }),
+    onSuccess: result => { window.location.assign(result.checkoutUrl); },
+  });
+  return <DashboardFrame><DashHeading title={tab === 'bookings' ? 'Your classes' : 'Find a tutor.'} sub="Choose an available class, then pay the listed price to confirm your booking." />
+    {(tab === 'overview' || tab === 'tutors') && <section className="panel"><div className="panel-title"><h2>Available tutors</h2></div><QueryState loading={tutors.isLoading} error={tutors.isError} retry={() => tutors.refetch()}>{tutors.data?.length ? <div className="table-wrap"><table className="data-table"><thead><tr><th>Tutor</th><th>Subjects</th><th>Class price</th><th>Available times (UTC)</th><th>Book</th></tr></thead><tbody>{tutors.data.map(tutor => <tr key={tutor.id}><td><strong>{tutor.name}</strong><br />{tutor.bio}</td><td>{tutor.subjects}</td><td>{formatMoney(tutor.priceCents, tutor.currency)}</td><td><select aria-label={`Choose a time with ${tutor.name}`} id={`tutor-slot-${tutor.id}`} defaultValue=""><option value="" disabled>Select class time</option>{tutor.availability.map(slot => <option key={slot.id} value={slot.id}>{new Date(slot.startsAt).toLocaleString()} to {new Date(slot.endsAt).toLocaleTimeString()}</option>)}</select></td><td><button className="btn btn-primary" disabled={checkout.isPending || !tutor.availability.length} onClick={() => { const slot = document.getElementById(`tutor-slot-${tutor.id}`) as HTMLSelectElement | null; if (slot?.value) checkout.mutate(Number(slot.value)); }} data-testid={`button-book-tutor-${tutor.id}`}>{checkout.isPending ? 'Opening checkout…' : 'Pay & book'}</button></td></tr>)}</tbody></table></div> : <Empty title="No tutors available yet" body="Tutor profiles and available class times will appear here." />}</QueryState>{checkout.isError && <ErrorNotice message="Checkout could not be started. Please try again." />}</section>}
+    {tab === 'bookings' && <section className="panel"><div className="panel-title"><h2>Paid bookings</h2></div><QueryState loading={bookings.isLoading} error={bookings.isError} retry={() => bookings.refetch()}>{bookings.data?.length ? <BookingTable items={bookings.data} isTutor={false} /> : <Empty title="No classes booked" body="Your paid and confirmed classes will appear here." />}</QueryState></section>}
+    {tab === 'profile' && <ProfilePanel />}
+  </DashboardFrame>;
+}
+
+function TutorDashboard() {
+  const query = new URLSearchParams(window.location.search);
+  const tab = query.get('tab') || 'bookings';
+  const profile = useQuery({ queryKey: ['tutor-profile'], queryFn: () => customFetch<TutorProfileResponse>('/tutors/me') });
+  const bookings = useQuery({ queryKey: ['tutoring-bookings'], queryFn: () => customFetch<TutoringBooking[]>('/bookings/mine') });
+  const saveProfile = useMutation({
+    mutationFn: (data: { subjects: string; bio: string; priceCents: number }) => customFetch('/tutors/me', { method: 'PUT', body: JSON.stringify(data) }),
+    onSuccess: () => profile.refetch(),
+  });
+  const addAvailability = useMutation({
+    mutationFn: (data: { startsAt: string; endsAt: string }) => customFetch('/tutors/me/availability', { method: 'POST', body: JSON.stringify(data) }),
+    onSuccess: () => profile.refetch(),
+  });
+  const complete = useMutation({
+    mutationFn: (id: number) => customFetch(`/bookings/${id}/complete`, { method: 'PATCH' }),
+    onSuccess: () => bookings.refetch(),
+  });
+  const isProfile = tab === 'profile';
+  const isAvailability = tab === 'availability';
+  return <DashboardFrame><DashHeading title={isProfile ? 'Tutor profile' : isAvailability ? 'Class availability' : 'Your classes'} sub="Manage your teaching profile, schedule, and confirmed classes." />
+    {isProfile && <section className="panel" style={{ maxWidth: 750 }}><QueryState loading={profile.isLoading} error={profile.isError} retry={() => profile.refetch()}><form onSubmit={event => { event.preventDefault(); const data = new FormData(event.currentTarget); saveProfile.mutate({ subjects: String(data.get('subjects')), bio: String(data.get('bio')), priceCents: Math.round(Number(data.get('price')) * 100) }); }}><div className="form-grid"><div className="field"><label htmlFor="tutor-subjects">Subjects</label><input id="tutor-subjects" name="subjects" defaultValue={profile.data?.profile?.subjects || ''} required maxLength={200} /></div><div className="field"><label htmlFor="tutor-price">Price per class (USD)</label><input id="tutor-price" name="price" type="number" min="1" max="100000" step="0.01" defaultValue={profile.data?.profile ? (profile.data.profile.priceCents / 100).toFixed(2) : ''} required /></div><div className="field full"><label htmlFor="tutor-bio">Bio</label><textarea id="tutor-bio" name="bio" defaultValue={profile.data?.profile?.bio || ''} maxLength={2000} /></div></div><div className="form-actions"><button className="btn btn-primary" disabled={saveProfile.isPending}>Save tutor profile</button></div>{saveProfile.isError && <ErrorNotice message="Tutor profile could not be saved." />}</form></QueryState></section>}
+    {isAvailability && <><section className="panel" style={{ maxWidth: 750 }}><form onSubmit={event => { event.preventDefault(); const data = new FormData(event.currentTarget); addAvailability.mutate({ startsAt: new Date(String(data.get('startsAt'))).toISOString(), endsAt: new Date(String(data.get('endsAt'))).toISOString() }); }}><div className="form-grid"><div className="field"><label htmlFor="slot-start">Starts (local time)</label><input id="slot-start" name="startsAt" type="datetime-local" required /></div><div className="field"><label htmlFor="slot-end">Ends (local time)</label><input id="slot-end" name="endsAt" type="datetime-local" required /></div></div><div className="form-actions"><button className="btn btn-primary" disabled={addAvailability.isPending}>Add available time</button></div>{addAvailability.isError && <ErrorNotice message="This time could not be added. Check that it is in the future and does not overlap another class." />}</form></section><section className="panel" style={{ marginTop: 16 }}><div className="panel-title"><h2>Your schedule (UTC)</h2></div><QueryState loading={profile.isLoading} error={profile.isError} retry={() => profile.refetch()}>{profile.data?.availability.length ? <div className="event-list">{profile.data.availability.map(slot => <div className="event-item" key={slot.id}><div><strong>{new Date(slot.startsAt).toLocaleString()}</strong><p>Until {new Date(slot.endsAt).toLocaleString()} · {slot.status}</p></div></div>)}</div> : <Empty title="No times listed" body="Add your first available class time above." />}</QueryState></section></>}
+    {tab === 'bookings' && <section className="panel"><div className="panel-title"><h2>Student bookings</h2></div><QueryState loading={bookings.isLoading} error={bookings.isError} retry={() => bookings.refetch()}>{bookings.data?.length ? <BookingTable items={bookings.data} isTutor onComplete={id => complete.mutate(id)} /> : <Empty title="No classes booked" body="Paid student bookings will appear here." />}</QueryState>{complete.isError && <ErrorNotice message="This class cannot be completed before its scheduled end." />}</section>}
+  </DashboardFrame>;
+}
+
+function ProfilePanel() {
+  const me = useGetCurrentUser();
+  const update = useUpdateCurrentUser();
+  const cache = useQueryClient();
+  const [saved, setSaved] = useState(false);
+  return <section className="panel" style={{ maxWidth: 750 }}><div className="panel-title"><h2>Profile details</h2></div><QueryState loading={me.isLoading} error={me.isError} retry={() => me.refetch()}>{me.data && <form onSubmit={e => { e.preventDefault(); const d = new FormData(e.currentTarget); setSaved(false); update.mutate({ data: { name: String(d.get('name')), phone: String(d.get('phone') || ''), address: String(d.get('address') || ''), country: String(d.get('country') || '') } }, { onSuccess: () => { setSaved(true); cache.invalidateQueries({ queryKey: getGetCurrentUserQueryKey() }); } }); }}><div className="form-grid"><div className="field"><label htmlFor="profile-name">Name</label><input id="profile-name" name="name" defaultValue={me.data.name} required /></div><div className="field"><label>Email</label><input value={me.data.email} readOnly aria-readonly="true" /></div><div className="field"><label htmlFor="profile-phone">Phone</label><input id="profile-phone" name="phone" defaultValue={me.data.phone || ''} /></div><div className="field"><label htmlFor="profile-country">Country</label><input id="profile-country" name="country" defaultValue={me.data.country || ''} /></div><div className="field full"><label htmlFor="profile-address">Address</label><input id="profile-address" name="address" defaultValue={me.data.address || ''} /></div></div>{update.isError && <ErrorNotice message="Profile changes could not be saved." />}{saved && <div className="notice success" role="status">Profile updated.</div>}<div className="form-actions"><button className="btn btn-primary" disabled={update.isPending} type="submit">{update.isPending ? 'Saving…' : 'Save profile'}</button></div></form>}</QueryState></section>;
+}
+
 function CustomerDashboard() {
   const query = new URLSearchParams(window.location.search);
   const tab = query.get('tab') || 'overview';
@@ -635,7 +712,7 @@ function AdminUsers() {
   const change = useUpdateUserRole();
   const cache = useQueryClient();
   return <DashboardFrame admin><DashHeading title="Users & roles" sub="Role changes are recorded by the operations API. Only authorized administrators may apply them." />
-    <section className="panel"><QueryState loading={q.isLoading} error={q.isError} retry={() => q.refetch()}>{q.data?.length ? <div className="table-wrap"><table className="data-table"><thead><tr><th>User</th><th>Account status</th><th>Role</th><th>Created</th></tr></thead><tbody>{q.data.map(user => <tr key={user.id} data-testid={`row-user-${user.id}`}><td><strong>{user.name}</strong><br />{user.email}</td><td><StatusBadge status={user.status} /></td><td><select aria-label={`Change role for ${user.name}`} value={user.role} disabled={change.isPending || user.role === 'super_admin'} onChange={e => change.mutate({ id: user.id, data: { role: e.target.value as 'admin' | 'staff' | 'customer' } }, { onSuccess: () => cache.invalidateQueries({ queryKey: getGetAdminUsersQueryKey() }) })} data-testid={`select-user-role-${user.id}`}><option value="super_admin" disabled>Super admin</option><option value="customer">Customer</option><option value="staff">Staff</option><option value="admin">Admin</option></select></td><td>{new Date(user.createdAt).toLocaleDateString()}</td></tr>)}</tbody></table></div> : <Empty title="No user records" body="Users connected to the operations API will appear here." />}</QueryState>{change.isError && <ErrorNotice message="User role could not be changed. Confirm your administrator permissions." />}</section>
+    <section className="panel"><QueryState loading={q.isLoading} error={q.isError} retry={() => q.refetch()}>{q.data?.length ? <div className="table-wrap"><table className="data-table"><thead><tr><th>User</th><th>Account status</th><th>Role</th><th>Created</th></tr></thead><tbody>{q.data.map(user => <tr key={user.id} data-testid={`row-user-${user.id}`}><td><strong>{user.name}</strong><br />{user.email}</td><td><StatusBadge status={user.status} /></td><td><select aria-label={`Change role for ${user.name}`} value={user.role} disabled={change.isPending || user.role === 'super_admin'} onChange={e => change.mutate({ id: user.id, data: { role: e.target.value as 'admin' | 'staff' | 'customer' | 'student' | 'tutor' } }, { onSuccess: () => cache.invalidateQueries({ queryKey: getGetAdminUsersQueryKey() }) })} data-testid={`select-user-role-${user.id}`}><option value="super_admin" disabled>Super admin</option><option value="student">Student</option><option value="tutor">Tutor</option><option value="customer">Customer</option><option value="staff">Staff</option><option value="admin">Admin</option></select></td><td>{new Date(user.createdAt).toLocaleDateString()}</td></tr>)}</tbody></table></div> : <Empty title="No user records" body="Users connected to the operations API will appear here." />}</QueryState>{change.isError && <ErrorNotice message="User role could not be changed. Confirm your administrator permissions." />}</section>
   </DashboardFrame>;
 }
 function AdminAudit() {
